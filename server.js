@@ -1,8 +1,73 @@
 const WebSocket = require('ws');
 const http = require('http');
+const path = require('path');
+const fs = require('fs');
 
 // Create HTTP server
-const server = http.createServer();
+const server = http.createServer((req, res) => {
+    // Serve a simple response for health checks
+    if (req.url === '/health' || req.url === '/') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ 
+            status: 'ok', 
+            service: 'Chat WebSocket Server',
+            timestamp: new Date().toISOString(),
+            websocket: 'active'
+        }));
+        return;
+    }
+    
+    // Serve static files if public directory exists
+    const publicPath = path.join(__dirname, 'public');
+    if (fs.existsSync(publicPath)) {
+        let filePath = req.url === '/' ? 'index.html' : req.url;
+        filePath = path.join(publicPath, filePath);
+        
+        fs.readFile(filePath, (err, data) => {
+            if (err) {
+                res.writeHead(404, { 'Content-Type': 'text/plain' });
+                res.end('Not Found');
+            } else {
+                const ext = path.extname(filePath);
+                const contentType = {
+                    '.html': 'text/html',
+                    '.css': 'text/css',
+                    '.js': 'text/javascript',
+                    '.json': 'application/json',
+                    '.png': 'image/png',
+                    '.jpg': 'image/jpeg',
+                    '.ico': 'image/x-icon'
+                }[ext] || 'text/plain';
+                
+                res.writeHead(200, { 'Content-Type': contentType });
+                res.end(data);
+            }
+        });
+    } else {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(`
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <title>Chat WebSocket Server</title>
+                <style>
+                    body { font-family: Arial, sans-serif; text-align: center; padding: 50px; }
+                    h1 { color: #333; }
+                    .status { background: #4CAF50; color: white; padding: 10px; border-radius: 5px; display: inline-block; }
+                </style>
+            </head>
+            <body>
+                <h1>Chat WebSocket Server</h1>
+                <div class="status">✓ Server is running</div>
+                <p>WebSocket endpoint: <code>ws://${req.headers.host}</code></p>
+                <p>Connect using WebSocket client to start chatting</p>
+            </body>
+            </html>
+        `);
+    }
+});
+
+// Create WebSocket server
 const wss = new WebSocket.Server({ server });
 
 // Store rooms with their users, messages, and passwords
@@ -384,11 +449,13 @@ function broadcastRoomListToAll() {
     });
 }
 
-// Start server
-const PORT = process.env.PORT || 8080;
-server.listen(PORT, () => {
-    console.log(`WebSocket server running on port ${PORT}`);
-    console.log('Available rooms: random (public)');
+// Start server - IMPORTANT: Use environment PORT
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, '0.0.0.0', () => {
+    console.log(`✅ Server is running on port ${PORT}`);
+    console.log(`🌐 HTTP Server: http://0.0.0.0:${PORT}`);
+    console.log(`🔗 WebSocket Server: ws://0.0.0.0:${PORT}`);
+    console.log(`🏠 Health check: http://0.0.0.0:${PORT}/health`);
 });
 
 // Periodically update room list
