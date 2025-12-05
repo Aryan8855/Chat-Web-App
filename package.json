@@ -1,0 +1,17 @@
+{
+  "name": "chat-web-app",
+  "version": "1.0.0",
+  "description": "Chat Web Application",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "dependencies": {
+    "express": "^4.22.1",
+    "ws": "^8.18.3"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
