@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UnifiedChat - Secure Chat Application</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <!-- Theme Toggle -->
+    <div class="theme-toggle">
+        <button id="themeToggle" class="theme-toggle-btn" title="Toggle theme">
+            <i class="fas fa-moon"></i>
+            <i class="fas fa-sun"></i>
+        </button>
+    </div>
+
+    <!-- Authentication Modal -->
+    <div id="authModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2><i class="fas fa-user-circle"></i> Join Chat Buddy</h2>
+                <p>Choose a username and room to start chatting</p>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="username">Username</label>
+                    <input type="text" id="username" placeholder="Enter your username" autocomplete="off">
+                    <div class="error-message" id="usernameError"></div>
+                </div>
+                
+                <div class="form-group">
+                    <label for="roomAction">What would you like to do?</label>
+                    <select id="roomAction">
+                        <option value="">Choose an option...</option>
+                        <option value="join_random">Join Random (Public Room)</option>
+                        <option value="join_private">Join Existing Private Room</option>
+                        <option value="create_private">Create New Private Room</option>
+                    </select>
+                </div>
+                
+                <!-- Random Room Option -->
+                <div class="form-group room-option" id="randomRoomGroup" style="display: none;">
+                    <div class="room-info">
+                        <i class="fas fa-globe"></i> Public room - No password required
+                    </div>
+                </div>
+                
+                <!-- Join Private Room Option -->
+                <div class="form-group room-option" id="joinPrivateGroup" style="display: none;">
+                    <div class="private-room-inputs">
+                        <input type="text" id="joinPrivateRoomName" placeholder="Enter existing private room name" autocomplete="off">
+                        <input type="password" id="joinPrivateRoomPassword" placeholder="Enter room password" autocomplete="off">
+                        <div class="error-message" id="joinPrivateError"></div>
+                    </div>
+                </div>
+                
+                <!-- Create Private Room Option -->
+                <div class="form-group room-option" id="createPrivateGroup" style="display: none;">
+                    <div class="private-room-inputs">
+                        <input type="text" id="createPrivateRoomName" placeholder="Enter new private room name" autocomplete="off">
+                        <input type="password" id="createPrivateRoomPassword" placeholder="Set password (min 4 chars)" autocomplete="off">
+                        <input type="password" id="createPrivateRoomConfirm" placeholder="Confirm password" autocomplete="off">
+                        <div class="error-message" id="createPrivateError"></div>
+                    </div>
+                </div>
+                
+                <button id="joinChat" class="btn-primary">
+                    <i class="fas fa-sign-in-alt"></i> Continue
+                </button>
+                
+                <div class="form-footer">
+                    <p>Already have a room? <a href="#" id="switchToJoin">Join Existing Room</a></p>
+                    <p>Want to create a room? <a href="#" id="switchToCreate">Create New Room</a></p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Chat Container -->
+    <div class="container" id="chatContainer" style="display: none;">
+        <!-- Sidebar with Rooms and Users -->
+        <div class="sidebar">
+            <div class="sidebar-header">
+                <h2><i class="fas fa-comments"></i> SecureChat</h2>
+                <div class="user-info">
+                    <span id="currentUserDisplay"></span>
+                    <button id="logoutBtn" class="btn-icon" title="Logout">
+                        <i class="fas fa-sign-out-alt"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Room Management -->
+            <div class="section">
+                <h3><i class="fas fa-hashtag"></i> Rooms</h3>
+                <div class="room-actions">
+                    <input type="text" id="createRoomInput" placeholder="New private room name">
+                    <input type="password" id="createRoomPassword" placeholder="Set password">
+                    <button id="createRoomBtn" class="btn-small">
+                        <i class="fas fa-plus"></i> Create
+                    </button>
+                </div>
+                <div class="rooms-list" id="roomsList">
+                    <!-- Rooms will be populated here -->
+                </div>
+            </div>
+
+            <!-- Online Users -->
+            <div class="section">
+                <h3><i class="fas fa-users"></i> Online Users</h3>
+                <div class="users-list" id="usersList">
+                    <!-- Users will be populated here -->
+                </div>
+            </div>
+
+            <!-- Connection Status -->
+            <div class="connection-status">
+                <div class="status-indicator" id="statusIndicator"></div>
+                <span id="statusText">Connecting...</span>
+            </div>
+        </div>
+
+        <!-- Main Chat Area -->
+        <div class="main-chat">
+            <!-- Chat Header -->
+            <div class="chat-header">
+                <div class="room-info">
+                    <h2 id="currentRoom">Random</h2>
+                    <span class="room-meta">
+                        <span id="roomType" class="room-type public">Public Room</span>
+                        <span class="room-users" id="roomUsersCount">0 users online</span>
+                    </span>
+                </div>
+                <div class="chat-actions">
+                    <button id="clearChatBtn" class="btn-icon" title="Clear chat">
+                        <i class="fas fa-trash-alt"></i>
+                    </button>
+                    <button id="formattingHelpBtn" class="btn-icon" title="Formatting help">
+                        <i class="fas fa-question-circle"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Messages Area -->
+            <div class="messages-container" id="messagesContainer">
+                <!-- Messages will be added here -->
+            </div>
+
+            <!-- Message Input Area -->
+            <div class="input-area">
+                <div class="formatting-tools">
+                    <button class="format-btn" data-format="bold" title="Bold"><strong>B</strong></button>
+                    <button class="format-btn" data-format="italic" title="Italic"><em>I</em></button>
+                    <button class="format-btn" data-format="link" title="Insert Link"><i class="fas fa-link"></i></button>
+                    <button class="format-btn" data-format="code" title="Code"><i class="fas fa-code"></i></button>
+                </div>
+                <div class="message-input-wrapper">
+                    <input type="text" id="messageInput" placeholder="Type your message here... (Press Enter to send)" autocomplete="off">
+                    <button id="sendMessageBtn" class="btn-send">
+                        <i class="fas fa-paper-plane"></i> Send
+                    </button>
+                </div>
+                <div class="typing-indicator" id="typingIndicator"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Notification Sound -->
+    <audio id="notificationSound" preload="auto">
+        <source src="https://assets.mixkit.co/sfx/preview/mixkit-correct-answer-tone-2870.mp3" type="audio/mpeg">
+    </audio>
+
+    <script src="script.js"></script>
+</body>
+</html>
