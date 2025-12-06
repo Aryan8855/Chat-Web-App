@@ -1,74 +1,77 @@
 const WebSocket = require('ws');
 const http = require('http');
-const path = require('path');
 const fs = require('fs');
+const path = require('path');
 
-// Create HTTP server
+// Create HTTP server with request handling
 const server = http.createServer((req, res) => {
-    // Serve a simple response for health checks
-    if (req.url === '/health' || req.url === '/') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ 
-            status: 'ok', 
-            service: 'Chat WebSocket Server',
-            timestamp: new Date().toISOString(),
-            websocket: 'active'
-        }));
+    // Set CORS headers
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Request-Method', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET');
+    res.setHeader('Access-Control-Allow-Headers', '*');
+    
+    if (req.method === 'OPTIONS') {
+        res.writeHead(200);
+        res.end();
         return;
     }
     
-    // Serve static files if public directory exists
-    const publicPath = path.join(__dirname, 'public');
-    if (fs.existsSync(publicPath)) {
-        let filePath = req.url === '/' ? 'index.html' : req.url;
-        filePath = path.join(publicPath, filePath);
-        
-        fs.readFile(filePath, (err, data) => {
-            if (err) {
-                res.writeHead(404, { 'Content-Type': 'text/plain' });
-                res.end('Not Found');
-            } else {
-                const ext = path.extname(filePath);
-                const contentType = {
-                    '.html': 'text/html',
-                    '.css': 'text/css',
-                    '.js': 'text/javascript',
-                    '.json': 'application/json',
-                    '.png': 'image/png',
-                    '.jpg': 'image/jpeg',
-                    '.ico': 'image/x-icon'
-                }[ext] || 'text/plain';
-                
-                res.writeHead(200, { 'Content-Type': contentType });
-                res.end(data);
-            }
-        });
-    } else {
-        res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end(`
-            <!DOCTYPE html>
-            <html>
-            <head>
-                <title>Chat WebSocket Server</title>
-                <style>
-                    body { font-family: Arial, sans-serif; text-align: center; padding: 50px; }
-                    h1 { color: #333; }
-                    .status { background: #4CAF50; color: white; padding: 10px; border-radius: 5px; display: inline-block; }
-                </style>
-            </head>
-            <body>
-                <h1>Chat WebSocket Server</h1>
-                <div class="status">✓ Server is running</div>
-                <p>WebSocket endpoint: <code>ws://${req.headers.host}</code></p>
-                <p>Connect using WebSocket client to start chatting</p>
-            </body>
-            </html>
-        `);
+    // Serve static files
+    const filePath = req.url === '/' ? '/index.html' : req.url;
+    const extname = path.extname(filePath);
+    let contentType = 'text/html';
+    
+    switch (extname) {
+        case '.js':
+            contentType = 'text/javascript';
+            break;
+        case '.css':
+            contentType = 'text/css';
+            break;
+        case '.json':
+            contentType = 'application/json';
+            break;
+        case '.png':
+            contentType = 'image/png';
+            break;
+        case '.jpg':
+            contentType = 'image/jpg';
+            break;
     }
+    
+    // Read and serve file
+    const fullPath = path.join(__dirname, filePath === '/' ? 'index.html' : filePath.slice(1));
+    
+    fs.readFile(fullPath, (error, content) => {
+        if (error) {
+            if(error.code == 'ENOENT') {
+                // If file not found, serve index.html for SPA routing
+                fs.readFile(path.join(__dirname, 'index.html'), (err, data) => {
+                    if (err) {
+                        res.writeHead(500);
+                        res.end('Error loading index.html');
+                    } else {
+                        res.writeHead(200, { 'Content-Type': 'text/html' });
+                        res.end(data, 'utf-8');
+                    }
+                });
+            } else {
+                res.writeHead(500);
+                res.end('Server Error: ' + error.code);
+            }
+        } else {
+            res.writeHead(200, { 'Content-Type': contentType });
+            res.end(content, 'utf-8');
+        }
+    });
 });
 
-// Create WebSocket server
-const wss = new WebSocket.Server({ server });
+const wss = new WebSocket.Server({ 
+    server,
+    // Handle CORS for WebSocket
+    handleProtocols: (protocols) => protocols.includes('chat') ? 'chat' : false
+});
 
 // Store rooms with their users, messages, and passwords
 const rooms = new Map(); // room -> { users: Set, messages: Array, password: string, owner: string, isPrivate: boolean }
@@ -85,8 +88,15 @@ rooms.set('random', {
     isPrivate: false 
 });
 
-wss.on('connection', (ws) => {
-    console.log('New client connected');
+// Handle WebSocket connections
+wss.on('connection', (ws, req) => {
+    console.log('New client connected from:', req.socket.remoteAddress);
+    
+    // Set up heartbeat/ping-pong
+    ws.isAlive = true;
+    ws.on('pong', () => {
+        ws.isAlive = true;
+    });
     
     ws.on('message', (data) => {
         try {
@@ -94,12 +104,39 @@ wss.on('connection', (ws) => {
             handleMessage(ws, message);
         } catch (error) {
             console.error('Error parsing message:', error);
+            ws.send(JSON.stringify({
+                type: 'error',
+                message: 'Invalid message format'
+            }));
         }
     });
     
     ws.on('close', () => {
         handleDisconnect(ws);
     });
+    
+    ws.on('error', (error) => {
+        console.error('WebSocket error:', error);
+    });
+});
+
+// Heartbeat interval to check for dead connections
+const interval = setInterval(() => {
+    wss.clients.forEach((ws) => {
+        if (ws.isAlive === false) {
+            console.log('Terminating dead connection');
+            handleDisconnect(ws);
+            return ws.terminate();
+        }
+        
+        ws.isAlive = false;
+        ws.ping();
+    });
+}, 30000);
+
+// Clean up interval on server close
+wss.on('close', () => {
+    clearInterval(interval);
 });
 
 function handleMessage(ws, message) {
@@ -122,6 +159,12 @@ function handleMessage(ws, message) {
         case 'leave':
             handleLeave(ws, message);
             break;
+        case 'ping':
+            // Respond to ping for keep-alive
+            ws.send(JSON.stringify({ type: 'pong' }));
+            break;
+        default:
+            console.log('Unknown message type:', message.type);
     }
 }
 
@@ -449,13 +492,25 @@ function broadcastRoomListToAll() {
     });
 }
 
-// Start server - IMPORTANT: Use environment PORT
+// Start server
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, '0.0.0.0', () => {
-    console.log(`✅ Server is running on port ${PORT}`);
-    console.log(`🌐 HTTP Server: http://0.0.0.0:${PORT}`);
-    console.log(`🔗 WebSocket Server: ws://0.0.0.0:${PORT}`);
-    console.log(`🏠 Health check: http://0.0.0.0:${PORT}/health`);
+server.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+    console.log(`HTTP: http://localhost:${PORT}`);
+    console.log(`WebSocket: ws://localhost:${PORT}`);
+    console.log('Available rooms: random (public)');
+});
+
+// Handle graceful shutdown
+process.on('SIGINT', () => {
+    console.log('Shutting down server...');
+    wss.close(() => {
+        console.log('WebSocket server closed');
+        server.close(() => {
+            console.log('HTTP server closed');
+            process.exit(0);
+        });
+    });
 });
 
 // Periodically update room list

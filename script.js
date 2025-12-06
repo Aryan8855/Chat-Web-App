@@ -11,9 +11,35 @@ class ChatApplication {
         this.typingTimeout = null;
         
         this.initializeEventListeners();
+        this.initDarkMode();
         this.connectWebSocket();
         this.loadFromLocalStorage();
-        this.initializeTheme(); // Initialize theme functionality
+    }
+
+    initDarkMode() {
+        // Check for saved theme preference
+        const savedTheme = localStorage.getItem('chatTheme');
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        
+        if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
+            document.body.classList.add('dark-theme');
+            this.updateThemeToggleButton(true);
+        }
+        
+        // Theme toggle button
+        document.getElementById('themeToggle').addEventListener('click', () => {
+            const isDark = document.body.classList.toggle('dark-theme');
+            localStorage.setItem('chatTheme', isDark ? 'dark' : 'light');
+            this.updateThemeToggleButton(isDark);
+        });
+    }
+    
+    updateThemeToggleButton(isDark) {
+        const btn = document.getElementById('themeToggle');
+        btn.innerHTML = isDark ? 
+            '<i class="fas fa-sun"></i>' : 
+            '<i class="fas fa-moon"></i>';
+        btn.title = isDark ? 'Switch to light mode' : 'Switch to dark mode';
     }
 
     initializeEventListeners() {
@@ -79,59 +105,6 @@ class ChatApplication {
         document.getElementById('formattingHelpBtn').addEventListener('click', () => this.showFormattingHelp());
     }
     
-    // NEW: Theme initialization method
-    initializeTheme() {
-        // Check for saved theme preference or prefer-color-scheme
-        const prefersDarkScheme = window.matchMedia('(prefers-color-scheme: dark)');
-        const savedTheme = localStorage.getItem('chatTheme');
-        
-        // Initialize based on saved preference or system preference
-        if (savedTheme === 'dark' || (!savedTheme && prefersDarkScheme.matches)) {
-            document.body.classList.add('dark-theme');
-            console.log('Dark theme enabled');
-        } else {
-            document.body.classList.remove('dark-theme');
-            console.log('Light theme enabled');
-        }
-        
-        // Listen for theme toggle button click
-        const themeToggleBtn = document.getElementById('themeToggle');
-        if (themeToggleBtn) {
-            themeToggleBtn.addEventListener('click', () => this.toggleTheme());
-        }
-        
-        // Listen for system theme changes
-        prefersDarkScheme.addEventListener('change', (e) => {
-            if (!localStorage.getItem('chatTheme')) {
-                if (e.matches) {
-                    document.body.classList.add('dark-theme');
-                } else {
-                    document.body.classList.remove('dark-theme');
-                }
-            }
-        });
-    }
-    
-    // NEW: Toggle theme method
-    toggleTheme() {
-        const body = document.body;
-        const isDark = body.classList.contains('dark-theme');
-        
-        if (isDark) {
-            body.classList.remove('dark-theme');
-            localStorage.setItem('chatTheme', 'light');
-            console.log('Switched to light theme');
-        } else {
-            body.classList.add('dark-theme');
-            localStorage.setItem('chatTheme', 'dark');
-            console.log('Switched to dark theme');
-        }
-        
-        // Optional: Show notification
-        this.showNotification(`Switched to ${isDark ? 'light' : 'dark'} theme`, 'success');
-    }
-    
-    // Rest of your existing methods remain the same...
     handleRoomActionSelection(action) {
         // Hide all room option groups first
         document.querySelectorAll('.room-option').forEach(group => {
@@ -176,29 +149,61 @@ class ChatApplication {
 
     connectWebSocket() {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${protocol}//${window.location.hostname}:8080`;
+        const wsUrl = `${protocol}//${window.location.host}`;
         
+        console.log('Connecting to WebSocket:', wsUrl);
         this.socket = new WebSocket(wsUrl);
         
         this.socket.onopen = () => {
             this.updateConnectionStatus('connected', 'Connected');
             console.log('WebSocket connection established');
+            
+            // Send initial ping
+            this.sendPing();
         };
         
         this.socket.onmessage = (event) => {
-            const data = JSON.parse(event.data);
-            this.handleSocketMessage(data);
+            try {
+                const data = JSON.parse(event.data);
+                this.handleSocketMessage(data);
+            } catch (error) {
+                console.error('Error parsing WebSocket message:', error);
+            }
         };
         
-        this.socket.onclose = () => {
+        this.socket.onclose = (event) => {
+            console.log('WebSocket closed:', event.code, event.reason);
             this.updateConnectionStatus('disconnected', 'Disconnected - Reconnecting...');
-            setTimeout(() => this.connectWebSocket(), 3000);
+            
+            // Show reconnection notification
+            if (this.currentUser) {
+                this.showNotification('Connection lost. Reconnecting...', 'error');
+            }
+            
+            // Reconnect after delay
+            setTimeout(() => {
+                console.log('Attempting to reconnect...');
+                this.connectWebSocket();
+            }, 3000);
         };
         
         this.socket.onerror = (error) => {
             console.error('WebSocket error:', error);
             this.updateConnectionStatus('error', 'Connection error');
         };
+        
+        // Keep-alive ping
+        this.keepAliveInterval = setInterval(() => {
+            if (this.socket.readyState === WebSocket.OPEN) {
+                this.sendPing();
+            }
+        }, 25000);
+    }
+    
+    sendPing() {
+        if (this.socket.readyState === WebSocket.OPEN) {
+            this.socket.send(JSON.stringify({ type: 'ping' }));
+        }
     }
 
     handleSocketMessage(data) {
@@ -221,11 +226,11 @@ class ChatApplication {
             case 'room_list':
                 this.updateRoomList(data.rooms);
                 break;
-            case 'user_list':
-                this.updateUserList(data.users);
-                break;
             case 'typing':
                 this.handleUserTyping(data);
+                break;
+            case 'pong':
+                // Keep-alive response
                 break;
             case 'error':
                 this.showError(data.message);
@@ -255,6 +260,11 @@ class ChatApplication {
             return;
         }
         
+        if (!/^[a-zA-Z0-9_-\s]+$/.test(username)) {
+            this.showError('Username can only contain letters, numbers, spaces, hyphens, and underscores', 'usernameError');
+            return;
+        }
+        
         // Validate room action selection
         if (!roomAction) {
             this.showError('Please select an option', 'usernameError');
@@ -278,6 +288,11 @@ class ChatApplication {
                     return;
                 }
                 
+                if (!/^[a-zA-Z0-9_-\s]+$/.test(joinRoomName)) {
+                    this.showError('Room name can only contain letters, numbers, spaces, hyphens, and underscores', 'joinPrivateError');
+                    return;
+                }
+                
                 if (!joinPassword || joinPassword.length < 4) {
                     this.showError('Password must be at least 4 characters', 'joinPrivateError');
                     return;
@@ -286,7 +301,7 @@ class ChatApplication {
                 room = joinRoomName.toLowerCase().replace(/\s+/g, '-');
                 password = joinPassword;
                 isPrivateRoom = true;
-                isOwner = false; // Joining existing room, not owner
+                isOwner = false;
                 break;
                 
             case 'create_private':
@@ -296,6 +311,11 @@ class ChatApplication {
                 
                 if (!createRoomName) {
                     this.showError('Room name is required', 'createPrivateError');
+                    return;
+                }
+                
+                if (!/^[a-zA-Z0-9_-\s]+$/.test(createRoomName)) {
+                    this.showError('Room name can only contain letters, numbers, spaces, hyphens, and underscores', 'createPrivateError');
                     return;
                 }
                 
@@ -312,7 +332,7 @@ class ChatApplication {
                 room = createRoomName.toLowerCase().replace(/\s+/g, '-');
                 password = createPassword;
                 isPrivateRoom = true;
-                isOwner = true; // Creating new room, becomes owner
+                isOwner = true;
                 break;
         }
         
@@ -347,6 +367,10 @@ class ChatApplication {
                 isPrivate: isPrivateRoom,
                 isOwner: isOwner
             }));
+        } else {
+            this.showError('Cannot connect to server. Please try again.', 'usernameError');
+            document.getElementById('authModal').style.display = 'flex';
+            document.getElementById('chatContainer').style.display = 'none';
         }
     }
 
@@ -358,6 +382,11 @@ class ChatApplication {
         
         if (!roomName) {
             this.showNotification('Please enter a room name', 'error');
+            return;
+        }
+        
+        if (!/^[a-zA-Z0-9_-\s]+$/.test(roomName)) {
+            this.showNotification('Room name can only contain letters, numbers, spaces, hyphens, and underscores', 'error');
             return;
         }
         
@@ -400,7 +429,7 @@ class ChatApplication {
         
         // Add owner badge if applicable
         if (this.isRoomOwner && this.currentRoomType === 'private') {
-            roomTypeElement.innerHTML += ' <i class="fas fa-crown" style="margin-left: 4px;"></i>';
+            roomTypeElement.innerHTML += ' <i class="fas fa-crown" style="margin-left: 4px; color: #fbbf24;"></i>';
         }
     }
 
@@ -425,6 +454,8 @@ class ChatApplication {
             
             // Play notification sound for sent message
             this.playNotificationSound();
+        } else {
+            this.showNotification('Cannot send message. Connection lost.', 'error');
         }
     }
 
@@ -436,11 +467,13 @@ class ChatApplication {
         }
         
         // Send typing notification
-        this.socket.send(JSON.stringify({
-            type: 'typing',
-            username: this.currentUser,
-            room: this.currentRoom
-        }));
+        if (this.socket.readyState === WebSocket.OPEN) {
+            this.socket.send(JSON.stringify({
+                type: 'typing',
+                username: this.currentUser,
+                room: this.currentRoom
+            }));
+        }
         
         // Clear typing status after 2 seconds
         this.typingTimeout = setTimeout(() => {
@@ -449,7 +482,7 @@ class ChatApplication {
     }
 
     stopTyping() {
-        if (this.socket.readyState === WebSocket.OPEN) {
+        if (this.socket && this.socket.readyState === WebSocket.OPEN) {
             this.socket.send(JSON.stringify({
                 type: 'stop_typing',
                 username: this.currentUser,
@@ -523,10 +556,12 @@ class ChatApplication {
         
         // Add system message
         if (this.currentRoomType === 'private' && this.isRoomOwner) {
-            this.addSystemMessage(`You created this private room. Share the room name and password with others to join.`);
+            this.addSystemMessage(`You created this private room. Share the room name and password with others to join.`, 'info');
         } else if (this.currentRoomType === 'private') {
-            this.addSystemMessage(`You joined a private room.`);
+            this.addSystemMessage(`You joined a private room.`, 'info');
         }
+        
+        this.showNotification(`Joined ${this.currentRoom} successfully!`, 'success');
     }
 
     handleRoomCreated(data) {
@@ -535,7 +570,7 @@ class ChatApplication {
 
     handleUserJoined(data) {
         if (data.username !== this.currentUser) {
-            this.addSystemMessage(`${data.username} joined the chat`);
+            this.addSystemMessage(`${data.username} joined the chat`, 'join');
             this.playNotificationSound();
         }
         this.updateUserList(data.users || []);
@@ -543,7 +578,7 @@ class ChatApplication {
 
     handleUserLeft(data) {
         if (data.username !== this.currentUser) {
-            this.addSystemMessage(`${data.username} left the chat`);
+            this.addSystemMessage(`${data.username} left the chat`, 'leave');
         }
         this.updateUserList(data.users || []);
     }
@@ -551,7 +586,9 @@ class ChatApplication {
     handleNewMessage(data) {
         if (data.room === this.currentRoom) {
             this.addMessage(data.username, data.content, data.timestamp);
-            this.playNotificationSound();
+            if (data.username !== this.currentUser) {
+                this.playNotificationSound();
+            }
         }
     }
 
@@ -566,6 +603,13 @@ class ChatApplication {
         const messageDiv = document.createElement('div');
         messageDiv.className = 'message';
         
+        // Add sent/received class
+        if (username === this.currentUser) {
+            messageDiv.classList.add('sent');
+        } else {
+            messageDiv.classList.add('received');
+        }
+        
         const time = new Date(timestamp).toLocaleTimeString([], { 
             hour: '2-digit', 
             minute: '2-digit' 
@@ -578,7 +622,7 @@ class ChatApplication {
             <div class="message-header">
                 <div class="message-sender">
                     <div class="user-avatar">${username.charAt(0).toUpperCase()}</div>
-                    ${username} ${username === this.currentUser ? '<span style="color:#3b82f6;font-size:12px;">(You)</span>' : ''}
+                    ${username} ${username === this.currentUser ? '<span class="you-badge">(You)</span>' : ''}
                 </div>
                 <div class="message-time">${time}</div>
             </div>
@@ -589,15 +633,16 @@ class ChatApplication {
         messagesContainer.scrollTop = messagesContainer.scrollHeight;
     }
 
-    addSystemMessage(content) {
+    addSystemMessage(content, type = 'info') {
         const messagesContainer = document.getElementById('messagesContainer');
         const messageDiv = document.createElement('div');
-        messageDiv.className = 'message';
-        messageDiv.style.background = '#f0f9ff';
-        messageDiv.style.borderLeftColor = '#0ea5e9';
+        messageDiv.className = `message system system-${type}`;
+        
+        const icon = type === 'info' ? 'ℹ️' : type === 'join' ? '👋' : type === 'leave' ? '👋' : 'ℹ️';
         
         messageDiv.innerHTML = `
-            <div class="message-content" style="color:#0369a1;font-style:italic;text-align:center;">
+            <div class="message-content">
+                <span class="system-icon">${icon}</span>
                 ${content}
             </div>
         `;
@@ -640,12 +685,15 @@ class ChatApplication {
                 break;
                 
             case 'link':
+                const url = prompt('Enter URL:', 'https://example.com');
+                if (!url) return;
+                
                 if (selectedText) {
-                    formattedText = `[${selectedText}](https://example.com)`;
-                    newCursorPos = start + selectedText.length + 3;
+                    formattedText = `[${selectedText}](${url})`;
+                    newCursorPos = start + formattedText.length;
                 } else {
-                    formattedText = '[](https://example.com)';
-                    newCursorPos = start + 1;
+                    formattedText = `[link text](${url})`;
+                    newCursorPos = start + 11;
                 }
                 break;
                 
@@ -674,7 +722,7 @@ class ChatApplication {
         safeText = safeText.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
         safeText = safeText.replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, '<em>$1</em>');
         safeText = safeText.replace(/`([^`\n]+?)`/g, '<code>$1</code>');
-        safeText = safeText.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#3b82f6;text-decoration:none;">$1</a>');
+        safeText = safeText.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
         safeText = safeText.replace(/\n/g, '<br>');
         
         return safeText;
@@ -689,11 +737,11 @@ class ChatApplication {
             roomDiv.className = `room-item ${room.name === this.currentRoom ? 'active' : ''}`;
             
             const roomIcon = room.isPrivate ? 
-                `<i class="fas fa-lock" style="margin-right: 6px; font-size: 11px;"></i>` : 
-                `<i class="fas fa-hashtag" style="margin-right: 6px;"></i>`;
+                `<i class="fas fa-lock"></i>` : 
+                `<i class="fas fa-hashtag"></i>`;
             
             roomDiv.innerHTML = `
-                <span>${roomIcon} ${room.name}</span>
+                <span class="room-name">${roomIcon} ${room.name}</span>
                 <span class="room-users">${room.userCount}</span>
             `;
             
@@ -713,12 +761,12 @@ class ChatApplication {
             userDiv.className = 'user-item';
             userDiv.innerHTML = `
                 <div class="user-avatar">${cleanUser.charAt(0).toUpperCase()}</div>
-                <span>${cleanUser} ${cleanUser === this.currentUser ? '(You)' : ''}</span>
+                <span class="username">${cleanUser} ${cleanUser === this.currentUser ? '<span class="you-badge">(You)</span>' : ''}</span>
             `;
             usersList.appendChild(userDiv);
         });
         
-        document.getElementById('roomUsersCount').textContent = `${users.length} users online`;
+        document.getElementById('roomUsersCount').textContent = `${users.length} user${users.length !== 1 ? 's' : ''} online`;
     }
 
     updateTypingIndicator(username, isTyping) {
@@ -743,8 +791,9 @@ class ChatApplication {
             }
             
             indicator.textContent = text;
+            indicator.style.opacity = '1';
         } else {
-            indicator.textContent = '';
+            indicator.style.opacity = '0';
         }
     }
 
@@ -757,22 +806,26 @@ class ChatApplication {
     }
 
     clearCurrentChat() {
-        document.getElementById('messagesContainer').innerHTML = '';
+        if (confirm('Are you sure you want to clear all messages in this chat?')) {
+            document.getElementById('messagesContainer').innerHTML = '';
+            this.addSystemMessage('Chat cleared', 'info');
+        }
     }
 
     showFormattingHelp() {
-        alert(`Formatting Guide:
-        
-**bold** - Bold text (Select text + click B)
-*italic* - Italic text (Select text + click I)
-[link text](https://example.com) - Clickable link
-\`code\` - Inline code
-        
-Press Enter to send message`);
+        this.showNotification(`
+Formatting Guide:
+• **bold** - Bold text
+• *italic* - Italic text  
+• [text](url) - Links
+• \`code\` - Inline code
+
+Press Enter to send, Shift+Enter for new line
+        `.trim(), 'info');
     }
 
     logout() {
-        if (this.socket.readyState === WebSocket.OPEN) {
+        if (this.socket && this.socket.readyState === WebSocket.OPEN) {
             this.socket.send(JSON.stringify({
                 type: 'leave',
                 username: this.currentUser,
@@ -781,11 +834,12 @@ Press Enter to send message`);
             this.socket.close();
         }
         
-        // Clear localStorage
-        localStorage.removeItem('chatUsername');
-        localStorage.removeItem('lastRoom');
+        // Clear intervals
+        if (this.keepAliveInterval) {
+            clearInterval(this.keepAliveInterval);
+        }
         
-        // Reset auth modal
+        // Clear auth modal
         document.getElementById('authModal').style.display = 'flex';
         document.getElementById('chatContainer').style.display = 'none';
         document.getElementById('username').value = '';
@@ -797,13 +851,18 @@ Press Enter to send message`);
         this.currentRoom = 'random';
         this.currentRoomType = 'public';
         this.isRoomOwner = false;
+        
+        this.showNotification('Logged out successfully', 'success');
     }
 
     playNotificationSound() {
         const audio = document.getElementById('notificationSound');
         if (audio) {
             audio.currentTime = 0;
-            audio.play().catch(e => console.log('Audio play failed:', e));
+            audio.play().catch(e => {
+                console.log('Audio play failed:', e);
+                // Silent fail for browsers that block autoplay
+            });
         }
     }
 
@@ -812,33 +871,40 @@ Press Enter to send message`);
             const errorElement = document.getElementById(elementId);
             errorElement.textContent = message;
             errorElement.style.display = 'block';
+            errorElement.style.animation = 'shake 0.5s ease-in-out';
+            
+            setTimeout(() => {
+                errorElement.style.animation = '';
+            }, 500);
         } else {
             this.showNotification(message, 'error');
         }
     }
 
     showNotification(message, type = 'info') {
+        // Remove existing notifications
+        document.querySelectorAll('.notification').forEach(n => n.remove());
+        
         const notification = document.createElement('div');
         notification.className = `notification notification-${type}`;
-        notification.textContent = message;
-        notification.style.cssText = `
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            padding: 12px 20px;
-            background: ${type === 'error' ? '#ef4444' : type === 'success' ? '#10b981' : '#3b82f6'};
-            color: white;
-            border-radius: 8px;
-            z-index: 1000;
-            animation: slideIn 0.3s ease;
+        
+        const icon = type === 'success' ? '✅' : type === 'error' ? '❌' : type === 'warning' ? '⚠️' : 'ℹ️';
+        
+        notification.innerHTML = `
+            <div class="notification-content">
+                <span class="notification-icon">${icon}</span>
+                <span class="notification-text">${message}</span>
+            </div>
         `;
         
         document.body.appendChild(notification);
         
+        // Auto-remove after 4 seconds
         setTimeout(() => {
-            notification.style.animation = 'slideIn 0.3s ease reverse';
+            notification.style.opacity = '0';
+            notification.style.transform = 'translateY(-20px)';
             setTimeout(() => notification.remove(), 300);
-        }, 3000);
+        }, 4000);
     }
 
     loadFromLocalStorage() {
